@@ -74,9 +74,9 @@ public:
     esp_err_t stop();
 
     /**
-     * @brief Polls the DMA buffer for new data. Must be called repeatedly in a task.
+     * @brief Reads new conversions from the DMA buffer in task context.
      * @param timeout FreeRTOS tick timeout to wait for data.
-     * @return ESP_OK on success, or ESP_ERR_TIMEOUT.
+     * @return ESP_OK on success or the ADC driver error.
      */
     esp_err_t process_dma_events(TickType_t timeout);
 

@@ -19,17 +19,17 @@ struct RobotPhysicalConfig {
   float sensor_distance_mm;
   float v_ref;
   float v_ref_turn;
-  // Line tracker No Load (Default)
+  // Line tracker profile for normal segments.
   float kp;
   float kd;
   float pid_tau;
 
-  // Line tracker Load Type 1
+  // Line tracker profile for the 500 mm radius curve.
   float kp_load1;
   float kd_load1;
   float pid_tau_load1;
 
-  // Line tracker Load Type 2
+  // Line tracker profile for the segment after the curve.
   float kp_load2;
   float kd_load2;
   float pid_tau_load2;
@@ -49,14 +49,12 @@ struct TrackStrategyConfig {
   // Odometry parameters
   float encoder_ppr; // Pulses per revolution
 
-  // Straight line and corner speeds
+  // Recovery speeds and the duration of the junction sensor mask.
+  float turn_phase1_outer_rpm;
+  float turn_phase1_inner_rpm;
+  uint32_t turn_phase1_timeout_ticks; // 50 ms steering cycles
 
-  // Steering Phase 1 (Hard Turn)
-  float turn_phase1_outer_rpm;        // RPM for the outer wheel
-  float turn_phase1_inner_rpm;        // RPM for the inner wheel
-  uint32_t turn_phase1_timeout_ticks; // Max ticks (e.g. at 50ms per tick)
-
-  // Loadcell thresholds
+  // Load-cell thresholds in grams.
   float loadcell_type1_min;
   float loadcell_type1_max;
   float loadcell_type2_min;
@@ -78,15 +76,14 @@ struct TrackStrategyConfig {
   float blind_seg3_rpm_r;
 
   // Deceleration & Stop thresholds
-  int64_t pickup_stop_pulses;  // Pulses to stop at pickup (e.g., 10000)
-  int64_t pickup_decel_pulses; // Pulses to start decel at pickup (e.g., 8000)
-  int64_t finish_stop_pulses;  // Post-turn pulses to stop at finish (e.g., 12000)
-  int64_t finish_decel_pulses; // Post-turn pulses to start decel at finish (e.g., 9600)
-  float decel_ratio;           // Ratio of v_ref during pickup deceleration (e.g., 0.65f)
-  float finish_decel_ratio;    // Ratio of v_ref during finish deceleration (e.g., 0.40f)
+  int64_t pickup_stop_pulses;  // Counts from the start to the pickup stop.
+  int64_t pickup_decel_pulses; // Counts from the start to pickup deceleration.
+  int64_t finish_stop_pulses;  // Counts after the junction for finish detection.
+  float decel_ratio;          // Fraction of v_ref when approaching pickup.
 };
 
 struct SharedRobotState {
+  // Protects cross-task reads and writes. Copy snapshots before doing I/O.
   portMUX_TYPE spinlock;
   uint32_t adc_raw[ROBOT_NUM_SENSORS];
   int64_t encoder_left;

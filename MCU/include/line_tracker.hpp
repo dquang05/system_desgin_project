@@ -1,6 +1,6 @@
 /**
  * @file line_tracker.hpp
- * @brief Line Tracking PID Controller with derivative filtering.
+ * @brief Line-tracking PD controller with derivative filtering.
  */
 #pragma once
 
@@ -22,6 +22,7 @@ public:
    *
    * @param adc_raw Array of 5 ADC readings.
    * @param calib Calibration constants for the line sensors.
+   * @param cfg Sensor spacing factor and centroid weights.
    * @return float Calculated lateral error e2 in mm.
    */
   float compute_e2(const uint32_t adc_raw[ROBOT_NUM_SENSORS],
@@ -33,7 +34,7 @@ public:
    *
    * @param e2 The current lateral error in mm.
    * @param dt_s The time elapsed since the last computation in seconds.
-   * @param cfg Physical configuration and PID gains.
+   * @param cfg Vehicle geometry, reference speed, and steering gains.
    * @param out_rpm_l Reference to store the target left RPM.
    * @param out_rpm_r Reference to store the target right RPM.
    */

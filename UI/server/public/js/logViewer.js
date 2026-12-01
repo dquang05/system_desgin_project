@@ -1,132 +1,105 @@
-// logViewer.js
-
 export class LogViewer {
     constructor() {
         this.logContainer = document.getElementById('log-container');
         this.logList = document.getElementById('log-list');
         this.toggleAutoscroll = document.getElementById('toggle-autoscroll');
-        
+
         this.MAX_LOGS = 1000;
-        this.logCount = 0;
         this.logBatch = [];
         this.isRendering = false;
-        this.isActive = true; // Only render when the tab is active
-        
-        // Bind the render loop to this instance
+        this.isActive = true;
         this.renderLogs = this.renderLogs.bind(this);
     }
-    
+
     setActive(active) {
         this.isActive = active;
-        if (active && this.logBatch.length > 0 && !this.isRendering) {
-            this.isRendering = true;
-            requestAnimationFrame(this.renderLogs);
-        }
+        this.scheduleRender();
     }
 
     addLog(logEntry) {
-        // We always buffer, but only render if active to save DOM operations
+        // Keep the newest entries even while the log tab is hidden.
         this.logBatch.push(logEntry);
-        
-        // Prevent batch from growing infinitely if tab is backgrounded for a long time
         if (this.logBatch.length > this.MAX_LOGS) {
-             this.logBatch.splice(0, this.logBatch.length - this.MAX_LOGS);
+            this.logBatch.splice(0, this.logBatch.length - this.MAX_LOGS);
         }
+        this.scheduleRender();
+    }
 
-        if (this.isActive && !this.isRendering) {
+    scheduleRender() {
+        if (this.isActive && this.logBatch.length > 0 && !this.isRendering) {
             this.isRendering = true;
             requestAnimationFrame(this.renderLogs);
         }
     }
 
     renderLogs() {
-        if (this.logBatch.length === 0 || !this.isActive) {
-            this.isRendering = false;
-            return;
-        }
+        this.isRendering = false;
+        if (!this.isActive || this.logBatch.length === 0) return;
 
         const fragment = document.createDocumentFragment();
-        const logsToAdd = this.logBatch.splice(0, this.logBatch.length);
+        for (const entry of this.logBatch.splice(0)) {
+            const item = document.createElement('li');
+            item.innerHTML = [
+                '<div class="log-meta"><span class="timestamp"></span> ',
+                '<span class="source"></span></div>',
+                '<div class="log-content"></div>'
+            ].join('');
 
-        logsToAdd.forEach(logEntry => {
-            const li = document.createElement('li');
-            li.innerHTML = `
-                <div class="log-meta">
-                    <span class="timestamp">${logEntry.timestamp}</span> 
-                    <span class="source">[${logEntry.from}]</span>
-                </div>
-                <div class="log-content">${this.formatLogData(logEntry.data)}</div>
-            `;
-            fragment.appendChild(li);
-            this.logCount++;
-        });
+            // The template is static. Packet data is inserted only as text.
+            item.querySelector('.timestamp').textContent = entry.timestamp;
+            item.querySelector('.source').textContent = '[' + entry.from + ']';
+            item.querySelector('.log-content').appendChild(this.formatLogData(entry.data));
+            fragment.appendChild(item);
+        }
 
         this.logList.appendChild(fragment);
-
-        // FIFO mechanism
-        while (this.logCount > this.MAX_LOGS && this.logList.firstChild) {
-            this.logList.removeChild(this.logList.firstChild);
-            this.logCount--;
+        while (this.logList.children.length > this.MAX_LOGS) {
+            this.logList.firstElementChild.remove();
         }
 
-        // Auto scroll
         if (this.toggleAutoscroll.checked) {
             this.logContainer.scrollTop = this.logContainer.scrollHeight;
-        }
-
-        // Continue rendering if more logs arrived
-        if (this.logBatch.length > 0 && this.isActive) {
-             requestAnimationFrame(this.renderLogs);
-        } else {
-             this.isRendering = false;
         }
     }
 
     clear() {
-        this.logList.innerHTML = '';
-        this.logCount = 0;
+        this.logList.replaceChildren();
         this.logBatch = [];
     }
 
-    // XSS Prevention
-    escapeHTML(str) {
-        return str.replace(/[&<>'"]/g, 
-            tag => ({
-                '&': '&amp;',
-                '<': '&lt;',
-                '>': '&gt;',
-                "'": '&#39;',
-                '"': '&quot;'
-            }[tag] || tag)
-        );
-    }
-
     formatLogData(data) {
+        let json;
         try {
-            const obj = JSON.parse(data);
-            const jsonStr = JSON.stringify(obj, null, 2);
-            return `<pre class="json-block">${this.syntaxHighlight(jsonStr)}</pre>`;
-        } catch (e) {
-            return `<span class="plain-text">${this.escapeHTML(data)}</span>`;
+            json = JSON.stringify(JSON.parse(data), null, 2);
+        } catch {
+            const plainText = document.createElement('span');
+            plainText.className = 'plain-text';
+            plainText.textContent = data;
+            return plainText;
         }
-    }
 
-    syntaxHighlight(json) {
-        json = this.escapeHTML(json);
-        return json.replace(/("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g, function (match) {
-            let cls = 'json-number';
-            if (/^"/.test(match)) {
-                if (/:$/.test(match)) {
-                    cls = 'json-key';
-                } else {
-                    cls = 'json-string';
-                }
-            } else if (/true|false/.test(match)) {
-                cls = 'json-boolean';
-            } else if (/null/.test(match)) {
-                cls = 'json-null';
+        const block = document.createElement('pre');
+        block.className = 'json-block';
+        const tokenPattern = /"(?:[^"\\]|\\.)*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi;
+
+        let previousEnd = 0;
+        for (const token of json.matchAll(tokenPattern)) {
+            block.append(json.slice(previousEnd, token.index));
+
+            const value = token[0];
+            const span = document.createElement('span');
+            if (value.startsWith('"')) {
+                span.className = token[1] ? 'json-key' : 'json-string';
+            } else if (value === 'null') {
+                span.className = 'json-null';
+            } else {
+                span.className = token[2] ? 'json-boolean' : 'json-number';
             }
-            return '<span class="' + cls + '">' + match + '</span>';
-        });
+            span.textContent = value;
+            block.appendChild(span);
+            previousEnd = token.index + value.length;
+        }
+        block.append(json.slice(previousEnd));
+        return block;
     }
 }

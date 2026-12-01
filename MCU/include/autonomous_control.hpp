@@ -10,7 +10,7 @@
 enum class TrackState {
     MOVING_TO_PICKUP,    // Normal line tracking until cross-line is detected
     WAITING_FOR_PACKAGE, // Stopped, reading loadcell
-    DELAY_BEFORE_START,  // Wait 1s after package is loaded
+    DELAY_BEFORE_START,  // Require a stable payload before continuing.
     BLIND_RUN_STRAIGHT_1,// Fuzzy: Blind run stage 1 (straight)
     BLIND_RUN_CURVE,     // Fuzzy: Blind run stage 2 (curve)
     BLIND_RUN_STRAIGHT_2,// Fuzzy: Blind run stage 3 (straight towards turn)
@@ -23,7 +23,7 @@ enum class TrackState {
  * @brief High-level autonomous controller.
  * 
  * Manages the state machine, trajectory logic, loadcell integration,
- * and delegates low-level PID tracking to the LineTracker class.
+ * and delegates steering to the LineTracker class.
  */
 class AutonomousControl : public IMotionStrategy {
 public:
@@ -65,7 +65,7 @@ private:
     int64_t _prev_encoder_l{0};
     int64_t _prev_encoder_r{0};
     float _total_displacement_mm{0.0f};
-    float _reference_displacement_mm{0.0f}; // Added to fix compilation error
+    float _reference_displacement_mm{0.0f}; // Odometry at pickup.
     
     // Recovery Phase timers/counters
     uint32_t _recovery_ticks{0};

@@ -1,19 +1,21 @@
 /**
  * @file main.cpp
- * @brief Main entry point and orchestrator for the ESP32 AMR firmware.
+ * @brief Initializes the AGV and handles UDP commands and persisted tuning.
  *
  * This file contains the FreeRTOS task definitions, global state management,
  * and hardware initialization. It acts as the central coordinator for all
  * decoupled library modules.
  */
 #include <cJSON.h>
+#include <driver/gpio.h>
+#include <errno.h>
 #include <esp_log.h>
-#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <lwip/sockets.h>
 #include <nvs.h>
 #include <nvs_flash.h>
+#include <string.h>
 
 #include "../include/main.hpp"
 #include "../include/motion_task.hpp"
@@ -27,16 +29,6 @@
 #include "../lib/wifi_manager/wifi_manager.hpp"
 
 static const char *TAG = "ORCHESTRATOR";
-
-/**
- * ============================================================================
- * \todo 3-SEGMENT GAIN SCHEDULING & PID PROFILE PLAN
- * ============================================================================
- * \par Goal:
- * Change 3 package of PID parameter for diferrents road segments
-
- * ============================================================================
- */
 
 // Global Shared State
 SharedRobotState robot_state = {
@@ -58,8 +50,8 @@ SharedRobotState robot_state = {
                    .x_min = {5, 0, 0, 23, 21},
                    .y_max = 1000,
                    .y_min = 0,
-                   .line_coe_1 = 1.229f,  // 1.0
-                   .line_coe_2 = 1.272f}, // 0/0
+                   .line_coe_1 = 1.229f,
+                   .line_coe_2 = 1.272f},
     .physical_config = {.wheel_base_mm = DEFAULT_PHYS_WHEEL_BASE_MM,
                         .wheel_radius_mm = DEFAULT_PHYS_WHEEL_RADIUS_MM,
                         .sensor_distance_mm = DEFAULT_PHYS_SENSOR_DISTANCE_MM,
@@ -85,7 +77,7 @@ SharedRobotState robot_state = {
     .track_config = {.encoder_ppr = 341.2f,
                      .turn_phase1_outer_rpm = 50.0f,
                      .turn_phase1_inner_rpm = 0.0f,
-                     .turn_phase1_timeout_ticks = 8, // 6 ticks * 50ms = 400ms
+                     .turn_phase1_timeout_ticks = 8, // 8 steering cycles, 400 ms
                      .loadcell_type1_min = 800.0f,
                      .loadcell_type1_max = 1200.0f,
                      .loadcell_type2_min = 1800.0f,
@@ -104,9 +96,7 @@ SharedRobotState robot_state = {
                      .pickup_stop_pulses = 10800,
                      .pickup_decel_pulses = 10000,
                      .finish_stop_pulses = 10000,
-                     .finish_decel_pulses = 10000,
-                     .decel_ratio = 0.65f,
-                     .finish_decel_ratio = 0.40f},
+                     .decel_ratio = 0.65f},
     .system_running = false,
     .soft_stop_request = false,
     .test_mode_active = false,
@@ -373,11 +363,7 @@ void save_nvs_params(const SharedRobotState &state) {
  * Listens for JSON-formatted UDP packets to update PID tuning dynamically in
  * RAM, or save the current configuration to NVS. Runs on Core 0.
  *
- * @note Dynamic Allocation Exception: This task uses `cJSON_Parse` which
- * performs `malloc()` internally. Although dynamic allocation is generally
- * forbidden in continuous loops by project rules, it is permitted here because
- * this task only executes its allocation path upon receiving specific manual
- * tuning packets, which occurs very rarely.
+ * JSON parsing allocates on the network task after a datagram arrives.
  *
  * @param pvParameters Pointer to the global SharedRobotState.
  */
@@ -568,6 +554,12 @@ void udp_receiver_task(void *pvParameters) {
           }
 
           portENTER_CRITICAL(&state->spinlock);
+          if (state->system_running) {
+            portEXIT_CRITICAL(&state->spinlock);
+            ESP_LOGW(TAG, "Cannot tune PID while system is running!");
+            cJSON_Delete(json);
+            continue;
+          }
           if (update_fuzzy) {
             state->track_config.fuzzy_mode = fuzzy_val;
           }
@@ -629,14 +621,6 @@ void udp_receiver_task(void *pvParameters) {
             state->physical_config.v_ref_turn = v_ref_turn;
           }
           portEXIT_CRITICAL(&state->spinlock);
-
-          if (update_l) {
-            pid_left.set_tunings(l_p, l_i, l_d);
-          }
-          if (update_r) {
-            pid_right.set_tunings(r_p, r_i, r_d);
-          }
-
           ESP_LOGI(TAG, "Applied new PID tunings to RAM.");
         }
       } else if (strcmp(cmd->valuestring, "save") == 0) {
@@ -702,7 +686,6 @@ extern "C" void app_main() {
                                     WIFI_ROUTER_SSID, WIFI_ROUTER_PASS);
 #endif
   ESP_ERROR_CHECK(wifi.init(wifi_cfg));
-  // wifi.start(); // Handled dynamically by wifi_toggle_task
 
   // Load PID parameters from NVS
   load_nvs_params(robot_state);
@@ -710,10 +693,11 @@ extern "C" void app_main() {
   adc_dma_config_t adc_cfg = {};
   adc_cfg.sample_freq_hz = 20000;
   adc_cfg.dma_frame_size = 256;
-  adc_cfg.channel_map[SENSOR_01] = PIN_ADC_SENSOR_02; // Swapped 1 and 2
-  adc_cfg.channel_map[SENSOR_02] = PIN_ADC_SENSOR_01; // Swapped 1 and 2
-  adc_cfg.channel_map[SENSOR_03] = PIN_ADC_SENSOR_04; // Swapped 3 and 4
-  adc_cfg.channel_map[SENSOR_04] = PIN_ADC_SENSOR_03; // Swapped 3 and 4
+  // Translate board connector order into logical left-to-right sensor order.
+  adc_cfg.channel_map[SENSOR_01] = PIN_ADC_SENSOR_02;
+  adc_cfg.channel_map[SENSOR_02] = PIN_ADC_SENSOR_01;
+  adc_cfg.channel_map[SENSOR_03] = PIN_ADC_SENSOR_04;
+  adc_cfg.channel_map[SENSOR_04] = PIN_ADC_SENSOR_03;
   adc_cfg.channel_map[SENSOR_05] = PIN_ADC_SENSOR_05;
   ESP_ERROR_CHECK(adc_driver.init(adc_cfg));
   ESP_ERROR_CHECK(adc_driver.start());
@@ -746,7 +730,6 @@ extern "C" void app_main() {
       .kd = robot_state.physical_config.kd_l,
       .out_max = 85.0f,      // Maximum PWM duty cycle limit is 85%
       .out_min = 0.0f,       // Enforce >= 0 for safety against reverse pulses
-      .integral_max = 85.0f, // Corresponding Integral Anti-Windup limit
       .max_accel_units_s2 = 5000.0f};
   velocity_pid_config_t pid_cfg_r = {
       .kp = robot_state.physical_config.kp_r,
@@ -754,7 +737,6 @@ extern "C" void app_main() {
       .kd = robot_state.physical_config.kd_r,
       .out_max = 85.0f,
       .out_min = 0.0f, // Enforce >= 0 for safety against reverse pulses
-      .integral_max = 85.0f,
       .max_accel_units_s2 = 5000.0f};
   pid_left.init(pid_cfg_l);
   pid_right.init(pid_cfg_r);

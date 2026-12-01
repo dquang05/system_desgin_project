@@ -1,12 +1,16 @@
-=== BÁO CÁO MÔ PHỎNG MOTOR_RESPONSE.M ===
-Target Speed: 100.00
+=== MOTOR STEP-RESPONSE RESULTS ===
+Target speed: 100.00 RPM
 
---- Động cơ 1 (Bánh Trái) ---
-Hàm truyền: K1 = 12.0500, a1 = 10.6400
-PID       : Kp1 = 1.0673, Ki1 = 13.9480, Kd1 = 0.0000
-Đáp ứng   : Overshoot = 0.89 %, Settling Time = 0.2085 s, SSE = 0.0000
+Left wheel
+Plant: K = 12.0500, a = 10.6400
+Controller: Kp = 1.0673, Ki = 13.9480, Kd = 0.0000
+Overshoot: 0.89%
+Settling time: 0.2085 s
+Steady-state error: 0.0000 RPM
 
---- Động cơ 2 (Bánh Phải) ---
-Hàm truyền: K2 = 9.8660, a2 = 8.9220
-PID       : Kp2 = 1.2452, Ki2 = 13.6563, Kd2 = 0.0000
-Đáp ứng   : Overshoot = 1.07 %, Settling Time = 0.2192 s, SSE = 0.0000
+Right wheel
+Plant: K = 9.8660, a = 8.9220
+Controller: Kp = 1.2452, Ki = 13.6563, Kd = 0.0000
+Overshoot: 1.07%
+Settling time: 0.2192 s
+Steady-state error: 0.0000 RPM

@@ -48,7 +48,7 @@ export class SocketManager {
     }
 
     /**
-     * Emits a connect command to start the UDP listener on the backend.
+     * Subscribes this browser to the dashboard's telemetry stream.
      */
     connect() {
         this.socket.emit('command', 'connect');

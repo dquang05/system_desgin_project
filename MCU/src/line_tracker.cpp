@@ -1,6 +1,6 @@
 /**
  * @file line_tracker.cpp
- * @brief Implementation of the Line Tracking PID algorithm.
+ * @brief Calibrated line error and filtered PD steering.
  */
 #include "../include/line_tracker.hpp"
 #include <algorithm>
@@ -16,7 +16,7 @@ float LineTracker::compute_e2(const uint32_t adc_raw[ROBOT_NUM_SENSORS],
   // Affine Transformation (Calibration)
   for (int i = 0; i < ROBOT_NUM_SENSORS; i++) {
     if (adc_raw[i] > 500)
-      line_lost = false; // If any sensor sees black, line is not lost
+      line_lost = false; // Higher readings indicate the dark guide line.
 
     float x_diff = static_cast<float>(calib.x_max[i] - calib.x_min[i]);
     if (std::abs(x_diff) < 0.001f)
@@ -72,15 +72,12 @@ void LineTracker::compute_target_rpm(float e2, float dt_s,
 
   _prev_e2 = e2;
 
-  // Optional: Limit delta_w if necessary (as seen in some parts of the
-  // reference code)
+  // Limit the yaw-rate correction to 3 rad/s.
   if (std::abs(delta_w) >= 3.0f) {
     delta_w = 3.0f * (delta_w >= 0.0f ? 1.0f : -1.0f);
   }
 
-  // Calculate wheel velocities in m/s or rad/s?
-  // In reference code: w_left = (V_REF - (L_WHEEL / 2.0f) * delta_w) / (D_WHEEL
-  // / 2.0f); So target wheel angular velocity in rad/s:
+  // Convert differential wheel speeds from mm/s to rad/s.
   float r = cfg.wheel_radius_mm;
   if (std::abs(r) < 0.001f)
     r = 1.0f;             // Prevent div by zero

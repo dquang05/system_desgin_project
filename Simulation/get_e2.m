@@ -1,6 +1,5 @@
-% Get e2 error
-function [line, i, j, e, stop, color] = get_e2(line, xC, yC, phi, i, j, color)
-    global R;
+function [line, e, stop, color] = get_e2(line, xC, yC, phi, color)
+    % Advance the route segment and measure signed lateral error in mm.
     stop = 0;
     switch line
         case 1
@@ -44,7 +43,6 @@ function [line, i, j, e, stop, color] = get_e2(line, xC, yC, phi, i, j, color)
         case 8
             if xC > 20
                 stop = 1;
-                e2 = 0;
             end    
     end
     switch line
@@ -96,7 +94,7 @@ function [line, i, j, e, stop, color] = get_e2(line, xC, yC, phi, i, j, color)
         otherwise
     end
 
-    % Get coordinate
+    % Find where the sensor-array axis intersects the active segment.
     if x0 <= -3000 
         x0 = -3000;
     elseif x0 >= 0
@@ -112,47 +110,6 @@ function [line, i, j, e, stop, color] = get_e2(line, xC, yC, phi, i, j, color)
         xK = xC;
     end
     yK = fline(xK);
-    xR = xK;
-    yR= yK;
-    phiR = pi/2;
-    if (i==2) j=1; 
-    end
-    % XAC DINH GOC CUA SA BAN
-    if (line ==1 && i>=2 )
-        phiR = pi;
-    end
-    t2 = 0;
-    if(line ==2) 
-        if (t2==0) j=i-1;
-        end
-        phiR = pi+(i-j)/R;
-        t2 = 1;
-    end
-    t3 = 0; 
-    if t3 == 0; j = i -1; end
-    if (line == 3)
-        phiR = 3*pi/2 +(i-j)/R;
-    end
-    if (line ==4)
-        phiR = 2*pi;
-    end
-    if (line ==5)
-        phiR = 2*pi+(i-j)/R;
-    end
-    if (line ==6)
-        if (color==1)
-            phiR = 9/4*pi;
-        elseif (color==2)
-            phiR = -9/4*pi;
-        end
-    end
-    if (line ==7)
-        phiR = 2*pi+(i-j)/R;
-    end
-     if (line ==8)
-        phiR = 2*pi+(i-j)/R;
-     end
- 
-     % CALCULATE ERROR                                    
-  e = -(xR - xC)* sin(phi) + (yR - yC)*cos(phi) ;
+    % Project onto the vehicle's left-facing lateral axis.
+    e = -(xK - xC) * sin(phi) + (yK - yC) * cos(phi);
 end

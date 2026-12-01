@@ -12,7 +12,6 @@ struct velocity_pid_config_t {
     float kd;
     float out_max;
     float out_min;
-    float integral_max;
     float max_accel_units_s2;
 };
 
@@ -55,7 +54,7 @@ public:
     void set_target_velocity(float target_vel);
 
     /**
-     * @brief Reset the internal state of the PID controller (integral sum, previous error, current setpoint).
+     * @brief Reset the ramped setpoint, error history, and previous output.
      */
     void reset();
 

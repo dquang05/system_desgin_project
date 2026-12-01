@@ -3,8 +3,6 @@
  * @brief Implementation of the TB6612 motor driver and PCNT encoder.
  */
 #include "tb6612_encoder.hpp"
-#include "esp_timer.h"
-#include "esp_log.h"
 
 #define CHECK_RET(x) do { esp_err_t _err = (x); if (_err != ESP_OK) return _err; } while(0)
 
@@ -12,8 +10,6 @@
 constexpr uint32_t TIMER_RESOLUTION_HZ = 1000000;
 /** @brief Microseconds in a minute for RPM calculations */
 constexpr int64_t US_PER_MINUTE = 60000000LL;
-
-static const char __attribute__((unused)) *TAG = "TB6612_ENC";
 
 bool Tb6612Encoder::_pcnt_on_reach_cb(pcnt_unit_handle_t unit, const pcnt_watch_event_data_t *edata, void *user_ctx) {
     Tb6612Encoder* motor = static_cast<Tb6612Encoder*>(user_ctx);

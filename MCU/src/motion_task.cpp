@@ -1,9 +1,6 @@
 /**
  * @file motion_task.cpp
- * @brief FreeRTOS task for motion control, sensor reading, and PID execution.
- *
- * This module integrates the encoder readings, line sensor data, and executes
- * the velocity and steering PID controllers to drive the motors.
+ * @brief Owns wheel-speed control and applies motion and braking commands.
  */
 #include "../include/motion_task.hpp"
 #include "../include/autonomous_control.hpp"
@@ -13,6 +10,7 @@
 #include "../include/shared_state.hpp"
 #include "../lib/tb6612_encoder/tb6612_encoder.hpp"
 #include "../lib/velocity_pid/velocity_pid.hpp"
+#include <cmath>
 #include <driver/gpio.h>
 #include <esp_timer.h>
 
@@ -30,9 +28,8 @@ extern VelocityPid pid_right;
 /**
  * @brief Main motion control task routine.
  *
- * Runs at a strict 100Hz frequency. Reads encoders, calculates instant RPM,
- * applies EMA filtering for quantization noise reduction, runs Line Tracking
- * PID at 20Hz, and updates Motor Velocity PIDs.
+ * Runs at a nominal 100 Hz. Uses measured elapsed time for wheel-speed
+ * control. The autonomous strategy updates its steering targets at 20 Hz.
  *
  * @param pvParameters Pointer to the global SharedRobotState.
  */
@@ -87,31 +84,9 @@ void motion_task_routine(void *pvParameters) {
       motor_right.get_current_rpm(current_pulse_r, last_pulse_r, delta_time_us,
                                   raw_rpm_r);
 
-      // JGB37-520 Hardware Quadrature Scaling (x4 division)
-      // Optimized: Multiplication by 0.25f is faster than division by 4.0f
-      float instant_rpm_l = raw_rpm_l * 0.25f;
-      float instant_rpm_r = raw_rpm_r * 0.25f;
-
-      /**
-       * @note EMA LOW-PASS FILTER FOR QUANTIZATION NOISE REDUCTION
-       * At 100Hz sampling rate (10ms dt), a 1-pulse encoder difference can
-       * cause an RPM jump of ~4.5 RPM due to quantization. The EMA filter
-       * smooths this out. Alpha is the filter coefficient (smaller = smoother
-       * but higher phase lag). 0.15 is chosen as an optimal balance for this
-       * encoder's PPR.
-       */
-      static float filtered_rpm_l = 0.0f;
-      static float filtered_rpm_r = 0.0f;
-      constexpr float ALPHA =
-          1.0f; // EMA filter coefficient for quantization noise
-
-      filtered_rpm_l =
-          (ALPHA * instant_rpm_l) + ((1.0f - ALPHA) * filtered_rpm_l);
-      filtered_rpm_r =
-          (ALPHA * instant_rpm_r) + ((1.0f - ALPHA) * filtered_rpm_r);
-
-      float rpm_l = filtered_rpm_l;
-      float rpm_r = filtered_rpm_r;
+      // PCNT counts all four quadrature edges per encoder pulse.
+      const float rpm_l = raw_rpm_l * 0.25f;
+      const float rpm_r = raw_rpm_r * 0.25f;
 
       bool is_test_mode = false;
       float test_target_rpm_l_val = 0.0f;
@@ -134,13 +109,13 @@ void motion_task_routine(void *pvParameters) {
       test_target_rpm_r_val = state->test_target_rpm_r;
       portEXIT_CRITICAL(&state->spinlock);
 
-      // Pass the *raw* un-decimated pulses so we get accurate displacement
+      // Route thresholds use raw quadrature counts relative to the start.
       int64_t relative_pulse_l = current_pulse_l - enc_offset_l;
       int64_t relative_pulse_r = current_pulse_r - enc_offset_r;
       snap.encoder_l = relative_pulse_l;
       snap.encoder_r = relative_pulse_r;
 
-      // Compute strategy (Manual or Autonomous) - ONLY ONCE
+      // A wheel step test overrides the selected motion strategy.
       MotionOutput m_out;
       if (is_test_mode) {
         m_out.target_rpm_left = test_target_rpm_l_val;
@@ -153,12 +128,6 @@ void motion_task_routine(void *pvParameters) {
       target_rpm_l = m_out.target_rpm_left;
       target_rpm_r = m_out.target_rpm_right;
       current_e2 = m_out.current_e2;
-
-      // #if CONTROL_MODE == 1
-      //       // DEBUG MODE: Bypass PID, treat manual target as raw PWM duty
-      //       cycle (-100 to 100) float duty_l = target_rpm_l; float duty_r =
-      //       target_rpm_r;
-      // #else
 
       bool current_system_running = false;
       bool current_soft_stop_req = false;
@@ -175,12 +144,12 @@ void motion_task_routine(void *pvParameters) {
         portEXIT_CRITICAL(&state->spinlock);
       }
 
-      // 1. BOOT Button Polling
+      // Treat releasing the active-low BOOT button as a start request.
       static uint32_t btn_press_ticks = 0;
       if (gpio_get_level(GPIO_NUM_0) == 0) {
         btn_press_ticks++;
       } else {
-        // If released after a short press (debounce ~5 ticks = 50ms)
+        // Require more than five 10 ms samples before accepting a press.
         if (btn_press_ticks > 5) {
           portENTER_CRITICAL(&state->spinlock);
           state->system_running = true; // Button ONLY starts the car
@@ -192,7 +161,7 @@ void motion_task_routine(void *pvParameters) {
         btn_press_ticks = 0;
       }
 
-      // 2. Handle System Start (Rising Edge)
+      // Start each run with a fresh encoder reference and mission state.
       if (current_system_running && !prev_system_running) {
         enc_offset_l = current_pulse_l;
         enc_offset_r = current_pulse_r;
@@ -205,41 +174,23 @@ void motion_task_routine(void *pvParameters) {
       float duty_r = 0.0f;
 
       if (!current_system_running) {
-        // IDLE MODE: Coasting (free to push/roll by hand)
+        // Idle leaves both motors free to roll.
         pid_left.reset();
         pid_right.reset();
         target_rpm_l = 0.0f;
         target_rpm_r = 0.0f;
-        duty_l = 0.0f;
-        duty_r = 0.0f;
         motor_left.coast();
         motor_right.coast();
       } else {
-        // RUNNING MODE
-        MotionOutput m_out_running;
-
         if (current_soft_stop_req) {
-          // Soft stop requested by UDP or finished track
-          m_out_running.target_rpm_left = 0.0f;
-          m_out_running.target_rpm_right = 0.0f;
-        } else if (is_test_mode) {
-          m_out_running.target_rpm_left = test_target_rpm_l_val;
-          m_out_running.target_rpm_right = test_target_rpm_r_val;
-          current_e2 = 0.0f;
-        } else {
-          m_out_running.target_rpm_left = target_rpm_l;
-          m_out_running.target_rpm_right = target_rpm_r;
+          target_rpm_l = 0.0f;
+          target_rpm_r = 0.0f;
         }
 
-        target_rpm_l = m_out_running.target_rpm_left;
-        target_rpm_r = m_out_running.target_rpm_right;
-
-        // Check if we have successfully soft-stopped (Hold hard brake for 3s before coasting)
-        if (current_soft_stop_req && target_rpm_l == 0.0f &&
-            target_rpm_r == 0.0f) {
+        // Hold the brake until both wheels stay below 2 RPM for 3 s.
+        if (current_soft_stop_req) {
           if (std::abs(rpm_l) < 2.0f && std::abs(rpm_r) < 2.0f) {
             stop_hold_ticks++;
-            // Hold active short-brake for 3 seconds (300 ticks @ 100Hz) before releasing to coast
             if (stop_hold_ticks >= 300) {
               // Fully stopped, transition to IDLE
               portENTER_CRITICAL(&state->spinlock);
@@ -256,15 +207,17 @@ void motion_task_routine(void *pvParameters) {
           stop_hold_ticks = 0;
         }
 
-        // Active braking: if commanded target is zero, engage hardware short brake
+        // A zero step-test target still passes through the wheel controller.
         if (target_rpm_l == 0.0f && target_rpm_r == 0.0f && !is_test_mode) {
           pid_left.reset();
           pid_right.reset();
-          duty_l = 0.0f;
-          duty_r = 0.0f;
           motor_left.short_brake();
           motor_right.short_brake();
         } else {
+          // Apply the gains from the shared snapshot on the controller's core.
+          const auto &config = snap.physical_config;
+          pid_left.set_tunings(config.kp_l, config.ki_l, config.kd_l);
+          pid_right.set_tunings(config.kp_r, config.ki_r, config.kd_r);
           pid_left.set_target_velocity(target_rpm_l);
           pid_right.set_target_velocity(target_rpm_r);
           duty_l = pid_left.compute(rpm_l, dt_s);

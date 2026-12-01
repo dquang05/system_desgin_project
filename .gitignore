@@ -60,5 +60,6 @@ UI/server/pnpm-debug.log*
 UI/server/logs/
 UI/server/.env
 
-# --- UI Workspace Agent Inputs ---
-UI/hardware_code/
+# --- MATLAB and Simulink generated caches ---
+/Simulation/slprj/
+/Simulation/*.slxc

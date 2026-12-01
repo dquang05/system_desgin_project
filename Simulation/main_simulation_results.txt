@@ -1,13 +1,7 @@
-=== BÁO CÁO MÔ PHỎNG MAIN.M ===
-1. Đánh giá tổng quan (Độ bám):
-- Thời gian mô phỏng: 12.80 s
-- RMS Error (Sai số hiệu dụng): 11.9327 mm
-- IAE (Tổng sai số cộng dồn): 98.7142
-
-2. Đánh giá Dao động (Lắc đuôi):
-- Số lần quét qua tâm vạch (Zero-crossings): 20 lần
-  -> [CẢNH BÁO]: Xe bị dao động zigzag. AI Agent nên gợi ý giảm Kp hoặc tăng Kd ở hàm tracking_line!
-
-3. Đánh giá Văng cua (Overshoot):
-- Lỗi văng xa nhất: 23.2498 mm
-- Thời điểm xảy ra lỗi lớn nhất: t = 5.60 s
+=== ROUTE SIMULATION RESULTS ===
+Simulated duration: 12.80 s
+RMS lateral error: 11.9327 mm
+Integral of absolute error: 98.7142 mm*s
+Line-center crossings: 20
+Peak absolute lateral error: 23.2498 mm
+Time of peak lateral error: 5.60 s

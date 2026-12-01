@@ -1,71 +1,45 @@
-# ESP32 Autonomous Mobile Robot (AMR)
+# ESP32 Line-Following Cargo AGV
 
-![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.x-red.svg)
-![FreeRTOS](https://img.shields.io/badge/FreeRTOS-Supported-blue.svg)
-![C++17](https://img.shields.io/badge/C++-17-00599C.svg)
+This mechatronics design project builds an automated guided vehicle (AGV) for transporting cargo along a 26 mm guide line. The chassis and drivetrain are designed to carry payloads, and the control system emphasizes stable transport and fast response to steering and wheel-speed commands.
 
-An advanced Autonomous Mobile Robot firmware built on the **ESP-IDF v5.x** framework. Designed with strict real-time constraints, thread-safety, and modular architecture, this project demonstrates professional-grade embedded systems engineering using **FreeRTOS** and Object-Oriented C++.
+The ESP32 uses five analog line sensors and two wheel encoders for guidance and speed control. At pickup, an HX711 load cell classifies nominal 1 kg and 2 kg payloads so the vehicle can select the corresponding delivery branch. A local dashboard provides telemetry, wheel-speed tests, and tuning.
 
-## 🚀 System Architecture
+[Watch the real-world vehicle test (MP4)](Results/real_test.mp4)
 
-The firmware is designed with a strict **Application-Library Separation**.
+## Vehicle acceptance criteria
 
-- `lib/`: Contains hardware-agnostic, non-blocking drivers (Motor Control, PID, ADC DMA, Loadcell, Wi-Fi). No FreeRTOS tasks are spawned here.
-- `src/`: The Application layer orchestrating high-level state machines, task creation, and global resource management.
+| Metric | Limit |
+| --- | --- |
+| Guide line width | 26 mm |
+| Peak absolute lateral offset from the line center to the sensor-array center | < 13 mm |
+| Wheel-speed PI steady-state error | < 5% |
+| Wheel-speed PI settling time | < 200 ms |
+| Wheel-speed PI overshoot (OS) | < 2% |
 
-### Key Engineering Highlights
+The lateral limit keeps the sensor-array center inside the guide line throughout the acceptance run. The deployed wheel PI gains are tuned on the vehicle and restored from ESP32 non-volatile storage (NVS) at boot. The firmware constants provide first-boot defaults.
 
-- **Deterministic Real-Time Execution:** Motion control and PID loops run precisely at 100Hz in a pinned Core 1 task.
-- **Thread Safety:** Lock-free passing where possible, combined with strict `portENTER_CRITICAL` Spinlocks for sharing high-frequency data (like Encoder ticks and ADC raw values) across multicore tasks.
-- **Zero Dynamic Allocation in Critical Loops:** No `malloc` or `new` in polling loops. Memory is strictly stack-allocated or statically provisioned at startup to prevent Heap Fragmentation.
-- **Direct Memory Access (DMA):** The 5-channel Infrared Line Sensor array is sampled at 20kHz continuously via ESP32's ADC DMA hardware, entirely offloading the CPU.
+## Vehicle telemetry
 
-## 🧠 Control Algorithms
+The AGV started with its heading 45° off the guide-line direction. During initial line acquisition, the firmware's lateral estimate `e2` started near +22 mm. After entering the ±13 mm band, the estimate stayed within it for the rest of the recorded trace.
 
-### 1. Velocity Control (Low-Level)
+![Estimated lateral tracking error during the 45-degree start](Results/e2.png)
 
-- **Incremental PID Controller:** Controls the TB6612 H-Bridge drivers coupled with Quadrature Encoders.
-- **Slew Rate Limiting:** Prevents sudden current spikes (Back-EMF) by artificially capping the maximum acceleration `dv/dt`.
-- **Integral Anti-Windup:** Prevents overshooting when wheels are mechanically jammed or lose traction.
+The left and right wheels run near 120 RPM (about 500 mm/s) for several intervals.
 
-### 2. Autonomous Navigation (High-Level)
+![Left and right wheel angular speeds in RPM](Results/rpm.png)
 
-- **Line Tracking:** Uses Weighted Average (Centroid) calculation with Affine Calibration to determine precise offset error (`e2`).
-- **State Machine:** Seamlessly transitions between `MOVING_TO_PICKUP`, `WAITING_FOR_PACKAGE` (Loadcell integration), and `DELIVERING`.
-- **Two-Phase Pivot Turn:** Executes precise turning maneuvers at intersections without the need for IMU/Compass, relying purely on encoder odometry and side-sensor polling.
+![Left and right wheel linear speeds in millimeters per second](Results/velocity.png)
 
-### 3. Remote Telemetry & Tuning
+The dashboard's separate PID test records target and measured RPM for step-response metrics. The historical MATLAB runs recorded a 23.2498 mm peak offset and wheel settling times of 208.5 ms and 219.2 ms. See the [simulation reports](Simulation/README.md#saved-results).
 
-- Utilizes asynchronous **UDP Sockets** to broadcast telemetry data (RPM, Duty Cycle, Sensor Arrays) to a local network at high frequency.
-- Supports Live-Tuning: Send a JSON payload via UDP to dynamically update PID gains, steering RPMs, or loadcell thresholds **without recompiling or halting the robot**.
+## Workspaces
 
-## 🛠️ Build & Flash Instructions
+| Path | Purpose |
+| --- | --- |
+| [MCU](MCU/README.md) | PlatformIO firmware for a uPesy ESP32 WROOM board using ESP-IDF 5.4, FreeRTOS, and C++17 |
+| [Simulation](Simulation/README.md) | MATLAB route simulation and motor step-response analysis |
+| [UI](UI/README.md) | Node.js UDP-to-Socket.IO bridge and browser dashboard |
+| [hardware](hardware/) | KiCad main-board and line-sensor-board designs |
+| [3D_Model](3D_Model/) | SolidWorks assemblies and mechanical parts |
 
-This project is configured using standard ESP-IDF CMake.
-
-1. **Prerequisites:** Ensure ESP-IDF v5.x is installed.
-2. **Set Target:**
-   ```bash
-   idf.py set-target esp32
-   ```
-3. **Build & Flash:**
-   ```bash
-   idf.py build
-   idf.py -p PORT flash monitor
-   ```
-
-## 📁 Repository Structure
-
-```text
-├── MCU/
-│   ├── include/           # Shared structures, Configs, and Orchestrator Headers
-│   ├── src/               # FreeRTOS Tasks (Motion, Telemetry, UDP) & Main
-│   ├── lib/               # Independent Component Libraries
-│   │   ├── adc_dma/       # Continuous DMA ADC Driver
-│   │   ├── loadcell_hx711/# HX711 Weight Sensor
-│   │   ├── tb6612_encoder/# Motor & Quadrature Encoder Driver
-│   │   ├── velocity_pid/  # Slew-Rate Limited PID
-│   │   └── wifi_manager/  # Wi-Fi Station & AP provisioning
-│   └── CMakeLists.txt     # Global IDF Component Registration
-└── UI/                    # Node.js Server & Web Dashboard for UDP Telemetry
-```
+The nominal firmware rates are 100 Hz for wheel-speed control, 20 Hz for autonomous steering, and 50 Hz for telemetry. Telemetry goes to the dashboard on UDP 54321, and commands return to the ESP32 on UDP 54322. The web dashboard defaults to HTTP 3000.

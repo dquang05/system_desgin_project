@@ -36,7 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
         statusDot.className = 'dot';
         if (state === 'listening') {
             statusDot.classList.add('green');
-            statusText.textContent = 'Listening (Port 54321)';
+            statusText.textContent = 'Listening';
         } else if (state === 'disconnected') {
             statusDot.classList.add('red');
             statusText.textContent = 'Disconnected';

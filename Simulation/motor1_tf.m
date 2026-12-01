@@ -1,7 +1,7 @@
-% Hàm xác định hàm truyền động cơ 1
-function dwdt=motor1_tf(t,w)
+function dwdt = motor1_tf(~, w)
+    % Left motor speed derivative in RPM/s for the applied PWM count.
     global ul
-    K = 12.05;      % Update số mới từ nhóm
-    a = 10.64;    % Update số mới từ nhóm
+    K = 12.05;
+    a = 10.64;
     dwdt = (-a*w+K*ul);
 end

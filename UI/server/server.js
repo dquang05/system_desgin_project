@@ -8,8 +8,9 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
 
-// Cấu hình cổng mạng dựa trên hardware_analyzer
-const UDP_PORT = process.env.UDP_PORT || 54321;
+// The two UDP directions use separate ports in the firmware protocol.
+const UDP_PORT = Number(process.env.UDP_PORT || 54321);
+const MCU_COMMAND_PORT = 54322;
 const HTTP_PORT = process.env.PORT || 3000;
 
 let udpSocket = null;
@@ -20,8 +21,7 @@ let esp32Ip = null;
 app.use(express.static(path.join(__dirname, 'public')));
 
 /**
- * Cleans up RAM and comprehensively releases the UDP Socket.
- * Closes the socket to prevent memory leaks and "Address already in use" errors.
+ * Releases the UDP listener and clears any pending reconnect timer.
  */
 function cleanupResources() {
     if (udpSocket) {
@@ -39,7 +39,6 @@ function cleanupResources() {
     }
     
     isReconnecting = false;
-    console.log("Resources cleaned up");
 }
 
 /**
@@ -74,15 +73,14 @@ function startUdpServer() {
             }
         });
 
-        // Backend event loop: Process asynchronous network I/O
         udpSocket.on('message', (msg, rinfo) => {
-            // Store ESP32 IP to send tuning commands later
+            // Reply to the IPv4 address of the latest telemetry sender.
             if (rinfo && rinfo.address) {
                 esp32Ip = rinfo.address;
             }
             
             try {
-                // Parse log, send realtime to UI via WebSockets
+                // The browser also supports plain-text telemetry and logs.
                 const logData = msg.toString('utf8');
                 const fromAddress = rinfo ? `${rinfo.address}:${rinfo.port}` : 'unknown';
                 
@@ -111,81 +109,39 @@ function startUdpServer() {
     }
 }
 
+function forwardCommand(socket, data) {
+    if (!esp32Ip || !udpSocket) {
+        socket.emit('error_msg', 'Cannot send command. Wait for ESP32 telemetry.');
+        return;
+    }
+
+    const destination = esp32Ip;
+    try {
+        const payload = JSON.stringify(data);
+        udpSocket.send(payload, MCU_COMMAND_PORT, destination, (err) => {
+            if (err) {
+                console.error('Failed to send UDP packet:', err.message);
+                socket.emit('error_msg', 'Failed to send UDP packet.');
+            } else {
+                console.log(`Sent UDP packet to ${destination}:${MCU_COMMAND_PORT}`, payload);
+            }
+        });
+    } catch (err) {
+        console.error('Failed to forward UDP command:', err.message);
+        socket.emit('error_msg', 'Error processing command.');
+    }
+}
+
 io.on('connection', (socket) => {
     console.log('Frontend connected');
     
-    // By default, the frontend is disconnected from UDP when first visiting the web
+    // Each browser subscribes to the running UDP stream independently.
     socket.emit('status', 'disconnected');
 
-    /**
-     * Listen for tuning commands from the frontend and forward them to ESP32 via UDP.
-     */
-    socket.on('send_tune', (data) => {
-        if (esp32Ip && udpSocket) {
-            try {
-                const payload = JSON.stringify(data);
-                udpSocket.send(payload, 54322, esp32Ip, (err) => {
-                    if (err) {
-                        console.error('Failed to send tuning packet:', err);
-                        socket.emit('error_msg', 'Failed to send tuning packet via UDP.');
-                    } else {
-                        console.log(`Sent tuning packet to ${esp32Ip}:54322`, payload);
-                    }
-                });
-            } catch (err) {
-                console.error('Error stringifying tuning payload', err);
-                socket.emit('error_msg', 'Error processing tuning data.');
-            }
-        } else {
-            console.warn('Cannot send tuning packet: ESP32 IP not known or UDP socket not open.');
-            // Send error notification back to the frontend
-            socket.emit('error_msg', 'Cannot send tuning command. No connection to ESP32 yet (Unknown IP).');
-        }
-    });
-
-    socket.on('send_manual_drive', (data) => {
-        if (esp32Ip && udpSocket) {
-            try {
-                const payload = JSON.stringify(data);
-                udpSocket.send(payload, 54322, esp32Ip, (err) => {
-                    if (err) {
-                        console.error('Failed to send manual drive packet:', err);
-                        socket.emit('error_msg', 'Failed to send manual drive packet via UDP.');
-                    } else {
-                        console.log(`Sent manual drive packet to ${esp32Ip}:54322`, payload);
-                    }
-                });
-            } catch (err) {
-                console.error('Error stringifying manual drive payload', err);
-                socket.emit('error_msg', 'Error processing manual drive data.');
-            }
-        } else {
-            console.warn('Cannot send manual drive packet: ESP32 IP not known or UDP socket not open.');
-            socket.emit('error_msg', 'Cannot send manual drive command. No connection to ESP32 yet (Unknown IP).');
-        }
-    });
-
-    socket.on('send_udp', (data) => {
-        if (esp32Ip && udpSocket) {
-            try {
-                const payload = JSON.stringify(data);
-                udpSocket.send(payload, 54322, esp32Ip, (err) => {
-                    if (err) {
-                        console.error('Failed to send UDP packet:', err);
-                        socket.emit('error_msg', 'Failed to send packet via UDP.');
-                    } else {
-                        console.log(`Sent UDP packet to ${esp32Ip}:54322`, payload);
-                    }
-                });
-            } catch (err) {
-                console.error('Error stringifying UDP payload', err);
-                socket.emit('error_msg', 'Error processing data.');
-            }
-        } else {
-            console.warn('Cannot send UDP packet: ESP32 IP not known or UDP socket not open.');
-            socket.emit('error_msg', 'Cannot send command. No connection to ESP32 yet (Unknown IP).');
-        }
-    });
+    // Keep the older event names for dashboard clients using them.
+    for (const event of ['send_udp', 'send_tune', 'send_manual_drive']) {
+        socket.on(event, (data) => forwardCommand(socket, data));
+    }
 
     socket.on('command', (cmd) => {
         if (cmd === 'connect') {
@@ -211,11 +167,11 @@ io.on('connection', (socket) => {
 
 server.listen(HTTP_PORT, () => {
     console.log(`Web interface running at http://localhost:${HTTP_PORT}`);
-    // Always run UDP server in the background instead of waiting for frontend call
+    // Learn the MCU address even before a browser subscribes.
     startUdpServer();
 });
 
-// Catch OS events to completely clean up RAM when process terminates
+// Release UDP resources before terminating the HTTP and Socket.IO process.
 process.on('SIGINT', () => {
     cleanupResources();
     process.exit();

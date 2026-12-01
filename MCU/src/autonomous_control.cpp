@@ -155,14 +155,8 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
         }
       }
 
-      // Use physical config (updated via UDP 'tune' and saved to NVS)
+      // Start with the normal profile, then override it by route segment.
       RobotPhysicalConfig dyn_config = state.physical_config;
-
-      // Default: Use Set 1 (kp, kd, pid_tau) for all normal segments
-      dyn_config.kp = state.physical_config.kp;
-      dyn_config.kd = state.physical_config.kd;
-      dyn_config.pid_tau = state.physical_config.pid_tau;
-      dyn_config.v_ref = state.physical_config.v_ref;
 
       if (_is_carrying_package) {
         int64_t d_pulse_pickup_l = state.encoder_l - _post_pickup_enc_l;
@@ -188,7 +182,7 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
           dyn_config.pid_tau = state.physical_config.pid_tau_load2;
           dyn_config.v_ref = state.physical_config.v_ref;
 
-          // Deceleration at 80% of finish distance (~9600 pulses post-turn)
+          // Reduce speed in stages using encoder counts from the turn.
           if (_has_turned) {
             int64_t post_turn_pulses =
                 ((state.encoder_l - _post_turn_encoder_l) +
@@ -202,19 +196,9 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
               dyn_config.v_ref *= 0.60f;
             }
           }
-        } else {
-          // Before the curve (the 2700-pulse buffer post-pickup): Use Set 1 &
-          // v_ref
-          dyn_config.kp = state.physical_config.kp;
-          dyn_config.kd = state.physical_config.kd;
-          dyn_config.pid_tau = state.physical_config.pid_tau;
-          dyn_config.v_ref = state.physical_config.v_ref;
         }
       } else {
-        // Not carrying package: Approach pickup station with Set 1
-        dyn_config.v_ref = state.physical_config.v_ref;
-
-        // Deceleration at 80% of pickup distance (~8640 pulses from start)
+        // Decelerate before pickup using the mean count from both encoders.
         int64_t avg_pulses = (state.encoder_l + state.encoder_r) / 2;
         int64_t pickup_decel = state.track_config.pickup_decel_pulses > 0
                                    ? state.track_config.pickup_decel_pulses
@@ -228,7 +212,7 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
         }
       }
 
-      // Normal PID
+      // The filtered steering PD controller provides wheel-speed targets.
       _line_tracker.compute_target_rpm(e2, PID_OUTER_DT_S, dyn_config,
                                        _last_target_rpm_l, _last_target_rpm_r);
       break;
@@ -276,7 +260,7 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
         break;
       }
 
-      // Wait 50 ticks (500ms) before starting
+      // Require 50 steering cycles (2.5 s) of valid payload readings.
       if (_recovery_ticks >= 50) {
         _is_carrying_package = true;
         _recovery_ticks = 0;
@@ -356,14 +340,8 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
     }
 
     case TrackState::DELIVERING_TYPE_1: {
-      // Type 1: Turn Left using Sensor Masking & PID with Set 1 parameters
-      RobotPhysicalConfig dyn_config = state.physical_config;
-      dyn_config.v_ref = state.physical_config.v_ref;
-      dyn_config.kp = state.physical_config.kp;
-      dyn_config.kd = state.physical_config.kd;
-      dyn_config.pid_tau = state.physical_config.pid_tau;
-
-      _line_tracker.compute_target_rpm(e2, PID_OUTER_DT_S, dyn_config,
+      // The masked readings above select the left branch.
+      _line_tracker.compute_target_rpm(e2, PID_OUTER_DT_S, state.physical_config,
                                        _last_target_rpm_l, _last_target_rpm_r);
       _recovery_ticks++;
 
@@ -379,14 +357,8 @@ MotionOutput AutonomousControl::compute(const StateSnapshot &state, float dt_s,
     }
 
     case TrackState::DELIVERING_TYPE_2: {
-      // Type 2: Turn Right using Sensor Masking & PID with Set 1 parameters
-      RobotPhysicalConfig dyn_config = state.physical_config;
-      dyn_config.v_ref = state.physical_config.v_ref;
-      dyn_config.kp = state.physical_config.kp;
-      dyn_config.kd = state.physical_config.kd;
-      dyn_config.pid_tau = state.physical_config.pid_tau;
-
-      _line_tracker.compute_target_rpm(e2, PID_OUTER_DT_S, dyn_config,
+      // The masked readings above select the right branch.
+      _line_tracker.compute_target_rpm(e2, PID_OUTER_DT_S, state.physical_config,
                                        _last_target_rpm_l, _last_target_rpm_r);
       _recovery_ticks++;
 

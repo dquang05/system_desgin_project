@@ -1,18 +1,16 @@
 @echo off
-title ESP32 Log Monitor Server
-echo ==========================================
-echo    ESP32 Local Log Server - Port 8080
-echo ==========================================
+title ESP32 AGV Dashboard
 
 cd /d "%~dp0server"
 
 if not exist node_modules (
-    echo Installing dependencies Express, Socket.io ...
-    call npm install
+    echo Installing locked dependencies...
+    call npm ci
+    if errorlevel 1 exit /b 1
 )
 
 echo.
-echo Starting Backend Server...
-node server.js
+echo Starting the AGV dashboard...
+call npm start
 
 pause

@@ -91,19 +91,14 @@ esp_err_t EspAdcDmaDriver::stop() {
 esp_err_t EspAdcDmaDriver::process_dma_events(TickType_t timeout) {
     if (!_is_running) return ESP_ERR_INVALID_STATE;
 
-    // Allocate buffer on stack to avoid FreeRTOS RingBuffer complexities (Zero Queue Architecture)
+    // Drain available conversions into a task-local buffer.
     uint8_t result_buf[ADC_MAX_STORE_BUF_SIZE]; 
     uint32_t out_length = 0;
     
-    /**
-     * @note Timeout Mapping.
-     * The `adc_continuous_read` API expects timeout in raw milliseconds, NOT FreeRTOS ticks.
-     * `portMAX_DELAY` must be manually mapped to `HAL_MAX_DELAY` (-1) to avoid an immediate 
-     * timeout which could cause a TWDT crash.
-     */
+    // ESP-IDF takes milliseconds and uses UINT32_MAX for an indefinite wait.
     uint32_t timeout_ms;
     if (timeout == portMAX_DELAY) {
-        timeout_ms = -1; // portMAX_DELAY maps to HAL_MAX_DELAY
+        timeout_ms = UINT32_MAX;
     } else {
         timeout_ms = timeout * portTICK_PERIOD_MS;
     }
@@ -133,6 +128,8 @@ esp_err_t EspAdcDmaDriver::process_dma_events(TickType_t timeout) {
         }
     }
 
+    // Update channels present in this batch and keep previous samples for
+    // channels whose next conversion has yet to arrive.
     portENTER_CRITICAL(&_spinlock);
     for (int s = 0; s < NUM_SENSORS; s++) {
         if (updated[s]) {
@@ -151,7 +148,3 @@ void EspAdcDmaDriver::read_sensor_data(adc_sensor_data_t* out_data) {
     *out_data = _latest_data;
     portEXIT_CRITICAL(&_spinlock);
 }
-
-// RISK REVIEW:
-// - Caller Responsibilities: The caller must execute process_dma_events() continuously within a dedicated or appropriately scheduled high-priority task. It is the caller's duty to provide an adequate tick timeout value and handle ESP_ERR_TIMEOUT or other ESP-IDF errors gracefully.
-// - Data Dropping Risks: If the task processing rate (the caller loop) falls behind the configured sample_freq_hz, the internal 1024-byte DMA buffer will overflow. The _on_pool_ovf callback will trigger but return false. As a result, older ADC data will be overwritten and permanently lost, causing the AMR to read stale or missing patterns over critical path lines.
